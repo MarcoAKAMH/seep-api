@@ -8,6 +8,11 @@ const aux = require('./auxiliaries');
 const router = express.Router();
 
 router.use(required);
+router.use(require('./workflow'));
+router.use((req, res, next) => {
+  require('../../utils/serviceAccess').assertOperationalPayload(req.user, req.body || {});
+  next();
+});
 
 router.get('/', validate(v.listQuery, 'query'), asyncHandler(async (req, res) => {
   const rows = await aux.list(req.query, req.user);

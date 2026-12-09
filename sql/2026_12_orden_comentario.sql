@@ -1,0 +1,9 @@
+CREATE TABLE IF NOT EXISTS orden_comentario (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  orden_id BIGINT UNSIGNED NOT NULL,
+  usuario_id BIGINT UNSIGNED NOT NULL,
+  comentario VARCHAR(2000) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_orden_comentario (orden_id, id),
+  CONSTRAINT fk_comentario_orden FOREIGN KEY (orden_id) REFERENCES orden_trabajo(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

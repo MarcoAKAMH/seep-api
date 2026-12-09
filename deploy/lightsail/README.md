@@ -87,6 +87,20 @@ sudo certbot renew --dry-run
 
 ## Verificación después de cada despliegue
 
+### Órdenes y catálogo (diciembre 2026)
+
+Publicar la API antes del frontend. El workflow ejecuta
+`node scripts/migrate-service-orders.js --apply` antes de reiniciar la API.
+Para revisar el esquema sin escribir, ejecutar el mismo script con `--check`.
+La migración prepara las tablas de fotos, historial y comentarios, el campo
+de notas de producto y los roles de servicio por sucursal. Las cuentas se
+asignan desde Usuarios.
+
+`ORDER_PHOTO_DIR` puede apuntar a una carpeta persistente y escribible por la
+API. Si se omite, se usa `uploads/orders` bajo el directorio de la API. El
+respaldo incluye esta carpeta junto con la base. Verificar con una orden de
+validación que las fotos se pueden cargar y consultar después de recargar.
+
 ### Galería de artículos (noviembre 2026)
 
 Antes de iniciar la API con soporte para diez fotos, ejecutar

@@ -84,7 +84,11 @@ jobs:
             --exclude ".git" \
             --exclude "node_modules" \
             --exclude ".env" \
+            --exclude ".env.local" \
             --exclude ".github" \
+            --exclude "/test/" \
+            --exclude "/uploads/" \
+            --exclude "/backups/" \
             -e "ssh -i ~/.ssh/id_ed25519 -p ${{ secrets.LIGHTSAIL_PORT }}" \
             ./ \
             ${{ secrets.LIGHTSAIL_USER }}@${{ secrets.LIGHTSAIL_HOST }}:/home/ubuntu/seep-api/
@@ -98,6 +102,7 @@ jobs:
               npm ci --omit=dev
               node scripts/migrate-inventory-users.js --apply
               node scripts/migrate-inventory-photos.js --apply
+              node scripts/migrate-service-orders.js --apply
               sudo systemctl restart seep-api
               sudo systemctl status seep-api --no-pager
           EOF

@@ -1,0 +1,1 @@
+ALTER TABLE inv_producto ADD COLUMN notas VARCHAR(1000) NULL;

@@ -1,3 +1,4 @@
+const { isServiceRole } = require('./serviceAccess');
 const { ROLE_IDS, BRANCH_ADMIN_AGENT_ROLES, INVENTORY_ROLE_IDS } = require('../config/roles');
 
 const uniqueIds = (values) => [...new Set(values.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))];
@@ -24,6 +25,10 @@ function branchScope(roleIds, sucursales, mappings) {
 
 function buildAccessProfile(roles, sucursales, mappings) {
   const roleIds = uniqueIds(roles.map((role) => role.id));
+  const serviceRoles = roles.filter(isServiceRole);
+  const isServiceAgent = serviceRoles.length > 0;
+  const serviceBranches = uniqueIds(mappings.filter(row => serviceRoles.some(role => Number(role.id) === Number(row.rol_id))).map(row => row.sucursal_id));
+  const validService = roles.length === 1 && serviceBranches.length === 1 && sucursales.some(row => Number(row.id) === serviceBranches[0]);
   const inventoryOnly = roleIds.some(id => INVENTORY_ROLE_IDS.includes(id));
   const inventoryAdmin = roleIds.length === 1 && roleIds[0] === ROLE_IDS.INVENTARIO_ADMINISTRADOR;
   const inventoryGlobal = roleIds.length === 1 && roleIds[0] === ROLE_IDS.INVENTARIO_GLOBAL;
@@ -36,7 +41,8 @@ function buildAccessProfile(roles, sucursales, mappings) {
   const scope = !hasGlobal && hasBranchAdmin ? branchScope(roleIds, sucursales, mappings) : null;
   const existing = uniqueIds(sucursales.map((row) => row.id));
   let allowed = [];
-  if (isAdmin || inventoryAdmin || inventoryGlobal) allowed = existing;
+  if (isServiceAgent) allowed = validService ? serviceBranches : [];
+  else if (isAdmin || inventoryAdmin || inventoryGlobal) allowed = existing;
   else if (inventoryBranch) allowed = inventoryBranches;
   else if (scope) allowed = [scope.sucursalId];
   else if (!hasGlobal && !hasBranchAdmin && !inventoryOnly) {
@@ -45,7 +51,8 @@ function buildAccessProfile(roles, sucursales, mappings) {
   }
   return {
     roles,
-    is_admin: isAdmin,
+    is_service_agent: isServiceAgent,
+    is_admin: isAdmin && !isServiceAgent,
     is_branch_admin: Boolean(scope),
     is_inventory_only: inventoryOnly,
     is_inventory_admin: inventoryAdmin,
@@ -56,7 +63,7 @@ function buildAccessProfile(roles, sucursales, mappings) {
     can_manage_inventory_catalog: isAdmin || inventoryAdmin,
     can_authorize_inventory_adjustments: isAdmin || inventoryAdmin,
     allowed_sucursal_ids: allowed,
-    can_view_all_orders: isAdmin || (!inventoryOnly && !hasGlobal && !hasBranchAdmin && existing.length > 0 && allowed.length === existing.length),
+    can_view_all_orders: !isServiceAgent && (isAdmin || (!inventoryOnly && !hasGlobal && !hasBranchAdmin && existing.length > 0 && allowed.length === existing.length)),
   };
 }
 
@@ -81,6 +88,10 @@ function validateRoleCombination(roleIds, roles, sucursales, mappings, { allowEm
     reject('Selecciona al menos un rol.');
   }
   if (ids.some((id) => !roles.some((role) => Number(role.id) === id))) reject('Uno o más roles seleccionados no existen.');
+  if (roles.some(role => ids.includes(Number(role.id)) && isServiceRole(role))) {
+    const profile = buildAccessProfile(roles.filter(role => ids.includes(Number(role.id))), sucursales, mappings);
+    if (ids.length !== 1 || profile.allowed_sucursal_ids.length !== 1) reject('El agente de servicio requiere un único rol y una sola sucursal válida.');
+  }
   if (ids.some(id => INVENTORY_ROLE_IDS.includes(id))) {
     if (ids.length !== 1) reject('El usuario exclusivo de inventario no se puede combinar con otros roles.');
     if (!buildAccessProfile(roles.filter(role => ids.includes(Number(role.id))), sucursales, mappings).can_manage_inventory) {

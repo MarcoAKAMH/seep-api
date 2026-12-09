@@ -30,6 +30,11 @@ try {
   if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $sqlFile)) { throw "mysqldump terminó con código $LASTEXITCODE" }
   $media = Join-Path $stage 'uploads'; New-Item -ItemType Directory -Force -Path $media | Out-Null
   foreach ($folder in @('uploads\inventory','uploads\inventory-counts')) { $source = Join-Path $root $folder; if (Test-Path -LiteralPath $source) { Copy-Item -LiteralPath $source -Destination $media -Recurse } }
+  $orderSource = if ($settings.ORDER_PHOTO_DIR) { $settings.ORDER_PHOTO_DIR } else { 'uploads\orders' }
+  if (![IO.Path]::IsPathRooted($orderSource)) { $orderSource = Join-Path $root $orderSource }
+  if (Test-Path -LiteralPath $orderSource -PathType Container) {
+    Copy-Item -LiteralPath $orderSource -Destination (Join-Path $media 'orders') -Recurse
+  }
   $manifest = @(Get-ChildItem -LiteralPath $stage -File -Recurse | ForEach-Object { $relative = $_.FullName.Substring(($stage.Length + 1)); [pscustomobject]@{ path = $relative.Replace('\','/'); bytes = $_.Length; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower() } })
   [pscustomobject]@{ created_at=(Get-Date).ToString('o'); database=$database; files=$manifest } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $stage 'manifest.json') -Encoding UTF8
   $archive = Join-Path $outputRoot "seep-inventory-$stamp.zip"; Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $archive -CompressionLevel Optimal

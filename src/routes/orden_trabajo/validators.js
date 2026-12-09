@@ -42,6 +42,7 @@ const create = Joi.object({
 });
 
 const update = Joi.object({
+  expected_estatus_id: Joi.number().integer().min(1).max(MAX_ID).optional(),
   cliente_id: Joi.number().integer().min(1).max(MAX_ID).optional(),
   sucursal_id: Joi.number().integer().min(1).max(MAX_ID).optional(),
   vehiculo_id: Joi.number().integer().min(1).max(MAX_ID).allow(null).optional(),

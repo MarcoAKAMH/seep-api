@@ -1,3 +1,4 @@
+const { FINANCIAL_FIELDS, assertOperationalPayload } = require('../../utils/serviceAccess');
 const { pool } = require('../../config/db');
 const { buildUpdateSet, buildInsert } = require('../../utils/sql');
 const { getOrderScope, assertSucursalAccess, resolveSucursalScope, buildOrderScopeSql } = require('../../utils/sucursalAccess');
@@ -207,7 +208,7 @@ async function replaceAsignaciones(connection, ordenId, reparadores = [], desmon
 async function list({ limit = 50, offset = 0, sucursal_id }, user) {
   const scope = await resolveSucursalScope(user, sucursal_id, pool);
   const predicate = buildOrderScopeSql(scope.sucursalIds);
-  const cols = columnList(SELECT_FIELDS, 'ot');
+  const cols = columnList(user?.is_service_agent ? SELECT_FIELDS.filter(key => !FINANCIAL_FIELDS.includes(key)) : SELECT_FIELDS, 'ot');
   const sql = `SELECT ${cols} FROM \`${TABLE}\` ot
                 WHERE ${predicate.sql}
                 ORDER BY ot.id ASC
@@ -218,7 +219,7 @@ async function list({ limit = 50, offset = 0, sucursal_id }, user) {
 
 async function getById(id, user, connection = pool, forUpdate = false) {
   const predicate = buildOrderScopeSql(getOrderScope(user));
-  const cols = columnList(SELECT_FIELDS, 'ot');
+  const cols = columnList(user?.is_service_agent ? SELECT_FIELDS.filter(key => !FINANCIAL_FIELDS.includes(key)) : SELECT_FIELDS, 'ot');
   const sql = `SELECT ${cols} FROM \`${TABLE}\` ot
                 WHERE ot.id = :id AND ${predicate.sql}
                 LIMIT 1${forUpdate ? ' FOR UPDATE' : ''}`;
@@ -228,6 +229,7 @@ async function getById(id, user, connection = pool, forUpdate = false) {
 }
 
 async function createOne(data, user) {
+  assertOperationalPayload(user, data);
   const { sucursal_id, tecnicos_reparadores_ids, tecnicos_desmonte_ids, ...ordenData } = data;
 
   const connection = await pool.getConnection();
@@ -261,7 +263,9 @@ async function createOne(data, user) {
 }
 
 async function updateOne(id, data, user) {
+  assertOperationalPayload(user, data);
   const {
+    expected_estatus_id,
     sucursal_id,
     tecnicos_reparadores_ids,
     tecnicos_desmonte_ids,
@@ -285,6 +289,12 @@ async function updateOne(id, data, user) {
       return null;
     }
 
+    if (expected_estatus_id !== undefined && Number(currentOrder.estatus_id) !== Number(expected_estatus_id)) {
+      throw Object.assign(new Error('Otra persona cambió el estatus. Actualiza la orden antes de continuar.'), { status: 409 });
+    }
+    if (user?.is_service_agent && sucursal_id !== undefined && Number(sucursal_id) !== Number(currentOrder.sucursal_id)) {
+      throw Object.assign(new Error('No puedes cambiar la sucursal de una orden.'), { status: 403 });
+    }
     if (shouldReplaceSucursal) {
       if (!sucursal_id || !(await sucursalExists(connection, sucursal_id))) {
         throw Object.assign(new Error('Selecciona una sucursal valida.'), { status: 400 });
@@ -292,9 +302,14 @@ async function updateOne(id, data, user) {
       assertSucursalAccess(user, sucursal_id);
     }
 
+    if (ordenData.estatus_id !== undefined) {
+      const [statuses] = await connection.query('SELECT id FROM cat_estatus_orden WHERE id=?', [ordenData.estatus_id]);
+      if (!statuses.length) throw Object.assign(new Error('Selecciona un estatus válido.'), { status: 400 });
+    }
+    const statusOnly = Object.keys(ordenData).every(key => key === 'estatus_id');
     const normalizedOrdenData =
       Object.keys(ordenData).length > 0
-        ? await normalizeOrdenData(connection, ordenData, currentOrder)
+        ? (statusOnly ? ordenData : await normalizeOrdenData(connection, ordenData, currentOrder))
         : null;
     const upd = normalizedOrdenData ? buildUpdateSet(normalizedOrdenData, UPDATE_FIELDS) : null;
 
@@ -311,6 +326,10 @@ async function updateOne(id, data, user) {
       await replaceSucursal(connection, id, sucursal_id);
     }
 
+    if (ordenData.estatus_id !== undefined && Number(ordenData.estatus_id) !== Number(currentOrder.estatus_id)) {
+      await connection.query('INSERT INTO orden_estatus_historial (orden_id,estatus_anterior_id,estatus_nuevo_id,usuario_id) VALUES (?,?,?,?)',
+        [id, currentOrder.estatus_id, ordenData.estatus_id, Number(user.sub)]);
+    }
     if (shouldReplaceAsignaciones) {
       await replaceAsignaciones(connection, id, tecnicos_reparadores_ids, tecnicos_desmonte_ids);
     }
@@ -327,6 +346,7 @@ async function updateOne(id, data, user) {
 }
 
 async function removeOne(id, user) {
+  if (user?.is_service_agent) throw Object.assign(new Error('El agente de servicio no puede eliminar órdenes.'), { status: 403 });
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();

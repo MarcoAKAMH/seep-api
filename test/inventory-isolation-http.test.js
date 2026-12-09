@@ -12,6 +12,7 @@ test('authenticated inventory accounts are denied on every non-inventory router'
       assert.ok(!sql.includes('costo') && !sql.includes('valor') && !sql.includes('i.*'));
       if (roleId !== 6) assert.ok(Object.values(params).includes(roleId === 7 ? 11 : 22));
       if (sql.startsWith('SELECT COUNT')) return [[{ total: 1 }]];
+      if (sql.includes('SUM(i.cantidad)')) return [[{ producto_id: 1, existencia: '1.5' }]];
       return [[{ producto_id: 1, sucursal_id: roleId === 8 ? 22 : 11, cantidad: '1.5', unidad_id: 1 }]];
     }
     if (sql.includes('FROM usuario WHERE')) return [[{ id: 99, activo: 1 }]];
@@ -27,6 +28,17 @@ test('authenticated inventory accounts are denied on every non-inventory router'
       assert.ok(sql.startsWith('SELECT i.id,i.sku,i.nombre_comercial,i.nombre_tecnico,i.categoria_id,i.unidad_id,i.tipo,i.foto_url,i.fotos,i.precio_publico,i.precio_mayoreo,i.activo FROM'));
       return [[{ id: 1, sku: 'TEST', nombre_comercial: 'Tubo', precio_publico: '200', precio_mayoreo: '150' }]];
     }
+    if (sql.startsWith('SELECT * FROM inv_producto WHERE id=')) return [[{
+      id: 1, precio_mayoreo: '150', notas: 'Nota de prueba', ultimo_costo: '25',
+    }]];
+    if (sql.includes('FROM inv_costo_sucursal i') || sql.includes('FROM inv_producto_proveedor i')) {
+      assert.equal(roleId, 9);
+      assert.equal(params.inv_branch_0, 11);
+      return [[sql.includes('inv_costo_sucursal')
+        ? { sucursal_id: 11, sucursal: 'Alameda', ultimo_costo: '25' }
+        : { sucursal_id: 11, sucursal: 'Alameda', proveedor: 'Proveedor de prueba' }]];
+    }
+    if (sql.startsWith('SELECT id FROM cat_sucursal WHERE')) return [[{ id: 11 }]];
     throw new Error('Unexpected data access: ' + sql);
   };
   const express = require('express');
@@ -41,6 +53,13 @@ test('authenticated inventory accounts are denied on every non-inventory router'
     const headers = { Authorization: `Bearer ${signAccessToken({ sub: '99' })}` };
     const base = `http://127.0.0.1:${server.address().port}/api`;
     for (roleId of [6, 7, 8, 9]) {
+      if (roleId === 9) {
+        const response = await fetch(`${base}/inventario/productos/1/informacion?sucursal_id=11`, { headers });
+        assert.equal(response.status, 200);
+        const details = await response.json();
+        assert.equal(details.costos[0].ultimo_costo, '25');
+        assert.equal(details.proveedores[0].proveedor, 'Proveedor de prueba');
+      }
       if (roleId !== 9) {
         const access = await fetch(`${base}/inventario/acceso`, { headers });
         assert.equal(access.status, 200);
@@ -50,6 +69,10 @@ test('authenticated inventory accounts are denied on every non-inventory router'
         const catalog = await products.json();
         assert.equal(catalog.items[0].precio_publico, '200');
         assert.equal(catalog.items[0].precio_mayoreo, '150');
+        assert.equal(catalog.items[0].existencia, '1.5');
+        const details = await fetch(`${base}/inventario/productos/1/informacion`, { headers });
+        assert.equal(details.status, 200);
+        assert.deepEqual(await details.json(), { precio_mayoreo: '150', notas: 'Nota de prueba' });
         const metadata = await fetch(`${base}/inventario/catalogos`, { headers });
         assert.equal(metadata.status, 200);
         const lists = await metadata.json();

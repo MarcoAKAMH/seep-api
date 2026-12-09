@@ -1,5 +1,6 @@
 const router = require('express').Router();
 const Joi = require('joi');
+const { productSearch } = require('../../utils/productSearch');
 const { pool } = require('../../config/db');
 const asyncHandler = require('../../utils/asyncHandler');
 const { resolveInventoryScope, inventoryScopeSql } = require('../../utils/inventoryAccess');
@@ -19,6 +20,7 @@ const definitions = {
     fotos: photosSchema.optional(),
     precio_publico: decimal, precio_mayoreo: decimal, activo: active,
     proveedor_id: id.optional(),
+    notas: Joi.string().trim().max(1000).allow('', null).empty('').optional(),
   }) },
   categorias: { table: 'inv_categoria', global: true, search: ['nombre'], schema: Joi.object({ nombre: text(120), activo: active }) },
   unidades: { table: 'inv_unidad', global: true, search: ['nombre', 'clave'], schema: Joi.object({ nombre: text(80), clave: text(20), decimales: Joi.number().integer().min(0).max(6).required() }) },
@@ -74,15 +76,39 @@ router.get('/catalogos', asyncHandler(async (req, res) => {
   res.json({ categorias, unidades, sucursales, almacenes, ubicaciones });
 }));
 
+router.get('/productos/:id/informacion', asyncHandler(async (req, res) => {
+  const productId = validate(id, req.params.id);
+  const { sucursal_id } = validate(Joi.object({ sucursal_id: id.optional() }), req.query);
+  const scope = await resolveInventoryScope(req.user, sucursal_id, pool);
+  const filter = inventoryScopeSql(scope.sucursalIds);
+  const [products] = await pool.query('SELECT * FROM inv_producto WHERE id=:product', { product: productId });
+  if (!products.length) fail('El artículo no existe.', 404);
+  const product = products[0];
+  const allowedInternal = !req.user.is_inventory_only || req.user.is_inventory_admin;
+  if (!allowedInternal) return res.json({ precio_mayoreo: product.precio_mayoreo, notas: product.notas ?? null });
+  const params = { ...filter.params, product: productId };
+  const [[costs], [suppliers]] = await Promise.all([
+    pool.query(`SELECT i.sucursal_id, s.nombre sucursal, i.ultimo_costo
+      FROM inv_costo_sucursal i JOIN cat_sucursal s ON s.id=i.sucursal_id
+      WHERE i.producto_id=:product AND ${filter.sql} ORDER BY s.nombre`, params),
+    pool.query(`SELECT DISTINCT i.sucursal_id, s.nombre sucursal, p.nombre_comercial proveedor
+      FROM inv_producto_proveedor i JOIN inv_proveedor p ON p.id=i.proveedor_id
+      JOIN inv_proveedor_sucursal ps ON ps.proveedor_id=i.proveedor_id AND ps.sucursal_id=i.sucursal_id
+      JOIN cat_sucursal s ON s.id=i.sucursal_id
+      WHERE i.producto_id=:product AND i.preferido=1 AND ${filter.sql} ORDER BY s.nombre, proveedor`, params),
+  ]);
+  res.json({ precio_mayoreo: product.precio_mayoreo, notas: product.notas ?? null, costos: costs, proveedores: suppliers });
+}));
+
 // Lean lookup for purchase selectors: one query, no catalog count or supplier enrichment.
 router.get('/productos/buscar', asyncHandler(async (req, res) => {
   const q = validate(Joi.object({ q: Joi.string().trim().max(180).allow('').default(''),
     limit: Joi.number().integer().min(1).max(100).default(50),
     offset: Joi.number().integer().min(0).max(1000000).default(0) }), req.query);
-  const escaped = `%${q.q.replace(/[!%_]/g, c => '!' + c)}%`;
-  const [rows] = await pool.query(`SELECT id,sku,nombre_comercial FROM inv_producto
-    WHERE activo=1 AND (sku LIKE ? ESCAPE '!' OR nombre_comercial LIKE ? ESCAPE '!' OR nombre_tecnico LIKE ? ESCAPE '!')
-    ORDER BY nombre_comercial,sku,id LIMIT ? OFFSET ?`, [escaped,escaped,escaped,q.limit+1,q.offset]);
+  const search = productSearch(q.q);
+  const [rows] = await pool.query(`SELECT i.id,i.sku,i.nombre_comercial FROM inv_producto i
+    WHERE i.activo=1 AND ${search.sql}
+    ORDER BY i.nombre_comercial,i.sku,i.id LIMIT :limit OFFSET :offset`, { ...search.params, limit:q.limit+1, offset:q.offset });
   res.json({ items: rows.slice(0,q.limit), has_more: rows.length>q.limit });
 }));
 
@@ -93,7 +119,11 @@ for (const [route, def] of Object.entries(definitions)) {
     const filter = def.global ? { sql: '1=1', params: {} } : inventoryScopeSql(scope.sucursalIds);
     const conditions = [filter.sql];
     const params = { ...filter.params, limit: q.limit, offset: q.offset };
-    if (q.q) {
+    if (q.q && route === 'productos') {
+      const search = productSearch(q.q);
+      conditions.push(search.sql);
+      Object.assign(params, search.params);
+    } else if (q.q) {
       // Escape LIKE wildcards; ! is the explicit escape character.
       params.search = `%${q.q.replace(/[!%_]/g, c => '!' + c)}%`;
       conditions.push(`(${def.search.map(c => `i.${c} LIKE :search ESCAPE '!'`).join(' OR ')})`);
@@ -108,6 +138,14 @@ for (const [route, def] of Object.entries(definitions)) {
     const projection = (req.user.is_inventory_only && !req.user.is_inventory_admin) ? 'i.id,i.sku,i.nombre_comercial,i.nombre_tecnico,i.categoria_id,i.unidad_id,i.tipo,i.foto_url,i.fotos,i.precio_publico,i.precio_mayoreo,i.activo' : 'i.*';
     const orderBy = route === 'productos' && q.orden === 'nombre' ? 'i.nombre_comercial ASC,i.sku ASC,i.id ASC' : 'i.id DESC';
     const [items] = await pool.query(`SELECT ${projection} FROM ${def.table} i WHERE ${where} ORDER BY ${orderBy} LIMIT :limit OFFSET :offset`, params);
+    if (route === 'productos' && items.length) {
+      const stockScope = inventoryScopeSql(scope.sucursalIds);
+      const [stock] = await pool.query(`SELECT i.producto_id, SUM(i.cantidad) existencia
+        FROM inv_existencia i WHERE i.producto_id IN (:products) AND ${stockScope.sql}
+        GROUP BY i.producto_id`, { ...stockScope.params, products: items.map(item => item.id) });
+      const quantities = new Map(stock.map(row => [row.producto_id, row.existencia]));
+      for (const item of items) item.existencia = quantities.get(item.id) ?? 0;
+    }
     if (route === 'productos' && (!req.user.is_inventory_only || req.user.is_inventory_admin) && items.length) {
       const supplierScope = inventoryScopeSql(scope.sucursalIds);
       const [suppliers] = await pool.query(`SELECT i.producto_id,

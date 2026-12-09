@@ -9,7 +9,7 @@ while IFS='=' read -r key value; do
   key="${key//[[:space:]]/}"
   [[ -z "$key" || "$key" == \#* ]] && continue
   case "$key" in
-    DB_HOST|DB_PORT|DB_USER|DB_PASSWORD|DB_NAME|DB_SSL|DB_SSL_CA_PATH|INVENTORY_PHOTO_DIR|INVENTORY_COUNT_EVIDENCE_DIR|INVENTORY_BACKUP_DIR|INVENTORY_BACKUP_RETENTION_DAYS)
+    DB_HOST|DB_PORT|DB_USER|DB_PASSWORD|DB_NAME|DB_SSL|DB_SSL_CA_PATH|INVENTORY_PHOTO_DIR|INVENTORY_COUNT_EVIDENCE_DIR|ORDER_PHOTO_DIR|INVENTORY_BACKUP_DIR|INVENTORY_BACKUP_RETENTION_DAYS)
       value="${value%$'\r'}"
       if [[ "$value" == \"*\" && "$value" == *\" ]]; then value="${value:1:${#value}-2}"; fi
       if [[ "$value" == \'*\' && "$value" == *\' ]]; then value="${value:1:${#value}-2}"; fi
@@ -25,6 +25,7 @@ DB_NAME="${DB_NAME:-seep_taller}"
 DB_PORT="${DB_PORT:-3306}"
 PHOTO_DIR="${INVENTORY_PHOTO_DIR:-$ROOT/uploads/inventory}"
 EVIDENCE_DIR="${INVENTORY_COUNT_EVIDENCE_DIR:-$ROOT/uploads/inventory-counts}"
+ORDER_DIR="${ORDER_PHOTO_DIR:-$ROOT/uploads/orders}"
 OUTPUT_DIR="${INVENTORY_BACKUP_DIR:-/var/backups/seep/inventory}"
 RETENTION_DAYS="${INVENTORY_BACKUP_RETENTION_DAYS:-30}"
 STAMP="$(date -u +%Y%m%d-%H%M%S)"
@@ -53,6 +54,7 @@ mysqldump "${MYSQL_ARGS[@]}" "$DB_NAME" > "$STAGE/database.sql"
 
 if [[ -d "$PHOTO_DIR" ]]; then cp -a "$PHOTO_DIR" "$STAGE/uploads/inventory-photos"; fi
 if [[ -d "$EVIDENCE_DIR" ]]; then cp -a "$EVIDENCE_DIR" "$STAGE/uploads/inventory-count-evidence"; fi
+if [[ -d "$ORDER_DIR" ]]; then cp -a "$ORDER_DIR" "$STAGE/uploads/orders"; fi
 (
   cd "$STAGE"
   find . -type f ! -name manifest.sha256 -print0 | sort -z | xargs -0 -r sha256sum > manifest.sha256

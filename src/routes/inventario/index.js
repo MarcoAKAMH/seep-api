@@ -9,6 +9,7 @@ router.use(required, inventoryOnly);
 router.use((req, res, next) => {
   if (!req.user.is_inventory_only || req.user.is_inventory_admin) return next();
   const readable = ['/acceso', '/catalogos', '/productos', '/existencias'].includes(req.path)
+    || /^\/productos\/[1-9]\d*\/informacion$/.test(req.path)
     || /^\/fotos\/[0-9a-f-]{36}\.(jpg|png|webp)$/.test(req.path);
   if (req.method === 'GET' && readable) return next();
   return res.status(403).json({ message: 'Este usuario solo puede consultar el catálogo, sus precios y las existencias.' });
