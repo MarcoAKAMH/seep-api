@@ -26,6 +26,8 @@ test('internal relocations: atomic balances, costs, retries and authenticated ac
     try {
       await require('../scripts/migrate-inventory').migrateInventory(connection, true);
       await require('../scripts/migrate-inventory-alerts').migrateInventoryAlerts(connection, true);
+      // Same as the deploy: product photos (inv_producto.fotos), read by /existencias.
+      await require('../scripts/migrate-inventory-photos').migrateInventoryPhotos(connection, true);
     } finally { connection.release(); }
     await db.query("INSERT INTO cat_sucursal VALUES (1,'Alameda'),(2,'Chapala')");
     await db.query("INSERT INTO usuario(id,nombre) VALUES (1,'Global'),(2,'Inventario admin'),(3,'Consulta Alameda'),(4,'Consulta global'),(5,'Taller'),(6,'Consulta Chapala')");
