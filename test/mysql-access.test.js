@@ -119,7 +119,9 @@ test('MySQL and HTTP integration: branch roles, users, orders and reports', { sk
       for (const roleId of [1, 2, 3, 4, 5]) {
         const result = await request(1, '/usuario', 'POST', payload([roleId]));
         assert.equal(result.status, 201, JSON.stringify(result));
-        assert.equal((await request(1, `/usuario/${result.data.id}`, 'DELETE')).status, 204);
+        assert.equal((await request(1, `/usuario/${result.data.id}`, 'DELETE')).status, 400);
+        assert.equal((await request(1, `/usuario/${result.data.id}`, 'DELETE', { master_password: 'WrongPassword123!' })).status, 403);
+        assert.equal((await request(1, `/usuario/${result.data.id}`, 'DELETE', { master_password: password })).status, 204);
       }
       for (const [manager, agent, admin] of [[2, 2, 4], [3, 3, 5]]) {
         const result = await request(manager, '/usuario', 'POST', payload([agent]));
@@ -127,7 +129,7 @@ test('MySQL and HTTP integration: branch roles, users, orders and reports', { sk
         const url = `/usuario/${result.data.id}`;
         assert.equal((await request(manager, url, 'PUT', { role_ids: [admin] })).status, 200);
         assert.equal((await request(manager, url, 'PUT', { password: 'ReplacementPassword123!' })).status, 200);
-        assert.equal((await request(manager, url, 'DELETE')).status, 204);
+        assert.equal((await request(manager, url, 'DELETE', { master_password: password })).status, 204);
       }
       for (const role_ids of [[1], [3], [5], [2, 3]]) assert.equal((await request(2, '/usuario', 'POST', payload(role_ids))).status, 403);
       for (const target of [1, 3, 5, 6, 7, 9]) {

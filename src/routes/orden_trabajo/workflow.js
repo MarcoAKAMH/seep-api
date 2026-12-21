@@ -70,15 +70,21 @@ router.get('/:id/historial', validate(idParam, 'params'), asyncHandler(visibleOr
 }));
 
 router.get('/:id/fotos', validate(idParam, 'params'), asyncHandler(visibleOrder), asyncHandler(async (req, res) => {
-  const [rows] = await pool.query(`SELECT f.id,f.etapa,f.nota,f.created_at,u.nombre AS autor
+  const photoQuery = cover => pool.query(`SELECT f.id,f.etapa,f.nota,${cover ? 'f.es_portada,' : ''}f.created_at,u.nombre AS autor
     FROM orden_foto f LEFT JOIN usuario u ON u.id=f.usuario_id WHERE f.orden_id=? ORDER BY f.id DESC`, [req.params.id]);
-  res.json(rows);
+  // Until the es_portada migration runs, photos keep working and the first one is the cover.
+  const [rows] = await photoQuery(true).catch(err => { if (err.code === 'ER_BAD_FIELD_ERROR') return photoQuery(false); throw err; });
+  // Cover: the photo chosen as cover, otherwise the first one uploaded (it stays when more photos arrive).
+  const coverId = (rows.find(row => Number(row.es_portada)) || rows[rows.length - 1])?.id;
+  res.json(rows.map(({ es_portada, ...row }) => ({ ...row, portada: row.id === coverId })));
 }));
 
-router.get('/:id/fotos/:fotoId', validate(Joi.object({
+const photoParams = Joi.object({
   id: Joi.number().integer().positive().max(Number.MAX_SAFE_INTEGER).required(),
   fotoId: Joi.number().integer().positive().max(Number.MAX_SAFE_INTEGER).required(),
-}), 'params'), asyncHandler(visibleOrder), asyncHandler(async (req, res, next) => {
+});
+
+router.get('/:id/fotos/:fotoId', validate(photoParams, 'params'), asyncHandler(visibleOrder), asyncHandler(async (req, res, next) => {
   const [rows] = await pool.query('SELECT filename FROM orden_foto WHERE id=? AND orden_id=?', [req.params.fotoId, req.params.id]);
   if (!rows.length) return res.status(404).json({ message: 'Foto no encontrada.' });
   res.set('Cache-Control', 'private, no-store');
@@ -128,5 +134,34 @@ router.post('/:id/fotos', validate(idParam, 'params'), validate(uploadSchema, 'q
       throw error;
     } finally { db.release(); }
   }));
+
+// Choose the order's cover photo. Same visibility rule as uploading; the order row is locked like the other writes.
+router.put('/:id/fotos/:fotoId/portada', validate(photoParams, 'params'), asyncHandler(async (req, res) => {
+  const db = await pool.getConnection();
+  try {
+    await db.beginTransaction();
+    if (!await aux.getById(Number(req.params.id), req.user, db, true)) {
+      await db.rollback();
+      return res.status(404).json({ message: 'Orden no encontrada.' });
+    }
+    const [photo] = await db.query('SELECT id FROM orden_foto WHERE id=? AND orden_id=?', [req.params.fotoId, req.params.id]);
+    if (!photo.length) {
+      await db.rollback();
+      return res.status(404).json({ message: 'Foto no encontrada.' });
+    }
+    try {
+      await db.query('UPDATE orden_foto SET es_portada=(id=?) WHERE orden_id=?', [req.params.fotoId, req.params.id]);
+    } catch (err) {
+      if (err.code !== 'ER_BAD_FIELD_ERROR') throw err;
+      await db.rollback();
+      return res.status(503).json({ message: 'Falta aplicar la migración de portada (node scripts/migrate-service-orders.js --apply).' });
+    }
+    await db.commit();
+    res.json({ id: Number(req.params.fotoId), portada: true });
+  } catch (err) {
+    await db.rollback();
+    throw err;
+  } finally { db.release(); }
+}));
 
 module.exports = router;

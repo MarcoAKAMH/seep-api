@@ -28,11 +28,16 @@ test('service workflow: migration, HTTP permissions, status conflicts and protec
     // Role IDs 2-9 are already reserved by existing application roles.
     await db.query("INSERT INTO rol (id,nombre) VALUES (1,'Administrador'),(9,'Inventario administrador')");
     await db.query("INSERT INTO cat_sucursal (id,nombre) VALUES (1,'Alameda'),(2,'Chapala')");
+    // orden_foto as released before the cover column, so the upgrade path is what gets tested.
+    await db.query(`CREATE TABLE orden_foto (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, orden_id BIGINT UNSIGNED NOT NULL,
+      filename VARCHAR(50) NOT NULL UNIQUE, etapa ENUM('recepcion','proceso','salida') NOT NULL, nota VARCHAR(300) NULL,
+      usuario_id BIGINT UNSIGNED NULL, created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, INDEX idx_foto_orden (orden_id,id)) ENGINE=InnoDB`);
     const { prepareServiceRelease } = require('../scripts/migrate-service-orders');
     const conn = await db.getConnection();
     try {
       const preview = await prepareServiceRelease(conn, false);
       assert.ok(preview.pending_before_apply.includes('orden_comentario'));
+      assert.ok(preview.pending_before_apply.includes('orden_foto.es_portada'));
       assert.equal((await conn.query('SELECT id FROM rol'))[0].length, 2);
       await prepareServiceRelease(conn, true);
       assert.deepEqual((await prepareServiceRelease(conn, true)).pending_before_apply, []);
@@ -110,6 +115,26 @@ test('service workflow: migration, HTTP permissions, status conflicts and protec
       assert.equal((await request(2, route.replace('recepcion', 'invalid'), 'POST', png, 'image/png')).status, 400);
       assert.equal((await request(2, route, 'POST', Buffer.alloc(20), 'image/png')).status, 400);
       assert.equal((await request(2, route, 'POST', Buffer.alloc(9 * 1024 * 1024), 'image/png')).status, 413);
+    });
+    await t.test('the first photo stays the cover until another one is chosen', async () => {
+      const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZ8kAAAAASUVORK5CYII=', 'base64');
+      const cover = async () => (await request(2, '/orden_trabajo/1/fotos')).data.filter(photo => photo.portada).map(photo => photo.id);
+      const [first] = await cover();
+      const second = await request(2, `/orden_trabajo/1/fotos?etapa=proceso&upload_id=${randomUUID()}`, 'POST', png, 'image/png');
+      assert.equal(second.status, 201);
+      assert.deepEqual(await cover(), [first]);
+      assert.equal('es_portada' in (await request(2, '/orden_trabajo/1/fotos')).data[0], false);
+      const chosen = await request(2, `/orden_trabajo/1/fotos/${second.data.id}/portada`, 'PUT');
+      assert.equal(chosen.status, 200, JSON.stringify(chosen.data));
+      assert.deepEqual(await cover(), [second.data.id]);
+      await request(2, `/orden_trabajo/1/fotos?etapa=salida&upload_id=${randomUUID()}`, 'POST', png, 'image/png');
+      assert.deepEqual(await cover(), [second.data.id]);
+      assert.equal((await request(2, `/orden_trabajo/1/fotos/${first}/portada`, 'PUT')).status, 200);
+      assert.deepEqual(await cover(), [first]);
+      assert.equal((await request(3, `/orden_trabajo/1/fotos/${first}/portada`, 'PUT')).status, 404);
+      assert.equal((await request(2, `/orden_trabajo/2/fotos/${first}/portada`, 'PUT')).status, 404);
+      assert.equal((await request(1, `/orden_trabajo/2/fotos/${first}/portada`, 'PUT')).status, 404);
+      assert.equal((await request(2, '/orden_trabajo/1/fotos/999999/portada', 'PUT')).status, 404);
     });
   } finally {
     if (server) { server.closeAllConnections(); await new Promise(r => server.close(r)); }

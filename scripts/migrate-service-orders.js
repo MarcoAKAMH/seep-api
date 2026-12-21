@@ -22,6 +22,7 @@ async function migrateServiceOrders(db, apply = false) {
     filename VARCHAR(50) NOT NULL UNIQUE,
     etapa ENUM('recepcion','proceso','salida') NOT NULL,
     nota VARCHAR(300) NULL,
+    es_portada TINYINT(1) NOT NULL DEFAULT 0,
     usuario_id BIGINT UNSIGNED NULL,
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_foto_orden (orden_id,id),
@@ -52,11 +53,15 @@ async function prepareServiceRelease(db, apply) {
   const existing = new Set(tables.map(table => table.nombre));
   const pending = ['orden_foto', 'orden_estatus_historial', 'orden_comentario'].filter(table => !existing.has(table));
   if (!notes.length) pending.push('inv_producto.notas');
+  const hasCover = async () => (await db.query("SHOW COLUMNS FROM orden_foto LIKE 'es_portada'"))[0].length > 0;
+  if (!existing.has('orden_foto') || !await hasCover()) pending.push('orden_foto.es_portada');
   const roles = await migrateServiceOrders(db, apply);
   if (apply) {
     const sql = file => readFile(path.join(__dirname, '..', 'sql', file), 'utf8');
     if (!existing.has('orden_comentario')) await db.query(await sql('2026_12_orden_comentario.sql'));
     if (!notes.length) await db.query(await sql('2026_12_inventory_product_notes.sql'));
+    // orden_foto may have just been created with the column; older tables get it added.
+    if (!await hasCover()) await db.query(await sql('2026_12_orden_foto_portada.sql'));
   }
   return { applied: apply, pending_before_apply: pending, roles };
 }

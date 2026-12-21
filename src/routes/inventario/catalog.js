@@ -6,6 +6,7 @@ const asyncHandler = require('../../utils/asyncHandler');
 const { resolveInventoryScope, inventoryScopeSql } = require('../../utils/inventoryAccess');
 const { syncInventoryAlerts } = require('../../services/inventoryAlerts');
 const { photoUrl, photosSchema, productPhotos, updatedProductPhotos, serializeProductPhotos } = require('../../utils/productPhotos');
+const { verifyMasterPassword } = require('../../utils/masterPassword');
 
 const id = Joi.number().integer().min(1).max(Number.MAX_SAFE_INTEGER).required();
 const text = max => Joi.string().trim().max(max).required();
@@ -277,6 +278,7 @@ router.delete('/productos/:id', asyncHandler(async (req, res) => {
     fail('Solo el administrador global o de inventario puede eliminar artículos.', 403);
   }
   const productId = validate(id, req.params.id);
+  await verifyMasterPassword(req.body?.master_password);
   await transaction(async db => {
     const [products] = await db.query('SELECT * FROM inv_producto WHERE id=? FOR UPDATE', [productId]);
     if (!products.length) fail('El artículo no existe.', 404);

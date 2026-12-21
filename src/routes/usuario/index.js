@@ -4,6 +4,7 @@ const validate = require('../../middleware/validate');
 const { required, userManagersOnly } = require('../../middleware/auth');
 const v = require('./validators');
 const aux = require('./auxiliaries');
+const { verifyMasterPassword } = require('../../utils/masterPassword');
 
 const router = express.Router();
 
@@ -32,6 +33,8 @@ router.put('/:id', validate(v.idParam, 'params'), validate(v.update), asyncHandl
 }));
 
 router.delete('/:id', validate(v.idParam, 'params'), asyncHandler(async (req, res) => {
+  if (!(await aux.getById(Number(req.params.id), req.user))) return res.status(404).json({ message: 'No se encontró el recurso solicitado.' });
+  await verifyMasterPassword(req.body?.master_password);
   const ok = await aux.removeOne(Number(req.params.id), req.user);
   if (!ok) return res.status(404).json({ message: 'No se encontró el recurso solicitado.' });
   res.status(204).send();
