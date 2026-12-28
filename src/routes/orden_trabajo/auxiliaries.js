@@ -1,12 +1,14 @@
 const { FINANCIAL_FIELDS, assertOperationalPayload } = require('../../utils/serviceAccess');
 const { pool } = require('../../config/db');
 const { buildUpdateSet, buildInsert } = require('../../utils/sql');
+const { removeOrderPhotoFiles } = require('../../utils/orderPhotos');
 const { getOrderScope, assertSucursalAccess, resolveSucursalScope, buildOrderScopeSql } = require('../../utils/sucursalAccess');
 
 const TABLE = 'orden_trabajo';
 const ASIGNACION_TABLE = 'orden_asignacion';
 const ORDEN_SUCURSAL_TABLE = 'orden_sucursal';
 const GARANTIA_TABLE = 'garantia';
+const FOTO_TABLE = 'orden_foto';
 const VEHICULO_TABLE = 'vehiculo';
 const CATEGORIA_TABLE = 'cat_categoria_vehiculo';
 const MATERIAL_SUELTO_TABLE = 'cat_tipo_material_suelto';
@@ -369,9 +371,13 @@ async function removeOne(id, user) {
       `DELETE FROM \`${GARANTIA_TABLE}\` WHERE \`orden_id\` = :orden_id`,
       { orden_id: id },
     );
+    // Photo rows go away through ON DELETE CASCADE; their files are removed once the delete commits.
+    const [photos] = await connection.query(`SELECT filename FROM \`${FOTO_TABLE}\` WHERE orden_id = :orden_id`, { orden_id: id })
+      .catch(error => { if (error.code === 'ER_NO_SUCH_TABLE') return [[]]; throw error; });
 
     const [result] = await connection.query(`DELETE FROM \`${TABLE}\` WHERE id = :id`, { id });
     await connection.commit();
+    await removeOrderPhotoFiles(photos.map(photo => photo.filename));
     return result.affectedRows > 0;
   } catch (error) {
     await connection.rollback();

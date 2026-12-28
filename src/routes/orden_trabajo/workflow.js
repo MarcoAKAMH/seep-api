@@ -8,7 +8,8 @@ const validate = require('../../middleware/validate');
 const asyncHandler = require('../../utils/asyncHandler');
 const aux = require('./auxiliaries');
 const { idParam } = require('./validators');
-const directory = path.resolve(process.env.ORDER_PHOTO_DIR || path.join(__dirname, '../../../uploads/orders'));
+const { orderPhotoDirectory } = require('../../utils/orderPhotos');
+const directory = orderPhotoDirectory();
 const statusSchema = Joi.object({
   estatus_id: Joi.number().integer().positive().max(Number.MAX_SAFE_INTEGER).required(),
   expected_estatus_id: Joi.number().integer().positive().max(Number.MAX_SAFE_INTEGER).required(),
