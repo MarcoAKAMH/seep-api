@@ -136,6 +136,14 @@ test('service workflow: migration, HTTP permissions, status conflicts and protec
       assert.equal((await request(1, `/orden_trabajo/2/fotos/${first}/portada`, 'PUT')).status, 404);
       assert.equal((await request(2, '/orden_trabajo/1/fotos/999999/portada', 'PUT')).status, 404);
     });
+    await t.test('deleting an order removes its photo files', async () => {
+      const [rows] = await db.query('SELECT filename FROM orden_foto WHERE orden_id=1');
+      assert.ok(rows.length > 0);
+      for (const row of rows) assert.ok(await fs.stat(path.join(photoDir, row.filename)));
+      assert.equal((await request(2, '/orden_trabajo/1', 'DELETE')).status, 403);
+      assert.equal((await request(1, '/orden_trabajo/1', 'DELETE')).status, 204);
+      for (const row of rows) await assert.rejects(fs.stat(path.join(photoDir, row.filename)), { code: 'ENOENT' });
+    });
   } finally {
     if (server) { server.closeAllConnections(); await new Promise(r => server.close(r)); }
     if (db) await db.end();
