@@ -48,7 +48,9 @@ jobs:
           DB_USER: root
           DB_PASSWORD: inventory-test-password
           DB_NAME: inventory_test_bootstrap
-          DB_SSL: 'false'
+          # mysql2 >= 3.27 won't fetch the server key without TLS; the CI MySQL uses its own self-signed cert.
+          DB_SSL: 'true'
+          DB_SSL_REJECT_UNAUTHORIZED: 'false'
 
   deploy:
     if: github.event_name == 'push'
